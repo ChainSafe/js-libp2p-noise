@@ -45,6 +45,11 @@ export function protocolIdForMode (mode) {
 }
 
 function bindingForMode (mode, simulateDowngrade) {
+  // The simulated downgrade is the negative control. With the binding off
+  // nothing checks it, so the run would pass while exercising nothing.
+  if (mode === 'off' && simulateDowngrade) {
+    throw new Error('--simulate-downgrade needs --transcript-binding extension or identity; with the binding off it tests nothing')
+  }
   if (mode === 'off') return undefined
 
   const actual = protocolIdForMode(mode)

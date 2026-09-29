@@ -19,7 +19,7 @@ import type { SendResult } from '@libp2p/utils'
  * Binds a handshake payload to this session. Supplied only when transcript
  * binding is enabled; see TRANSCRIPT_BINDING_SPEC.md.
  */
-export interface TranscriptBindingInit {
+export interface PayloadBinding {
   /**
    * The Noise transcript hash this payload is encrypted under.
    */
@@ -41,7 +41,7 @@ export async function createHandshakePayload (
   privateKey: PrivateKey,
   staticPublicKey: Uint8Array | Uint8ArrayList,
   extensions?: NoiseExtensions,
-  binding?: TranscriptBindingInit
+  binding?: PayloadBinding
 ): Promise<Uint8Array | Uint8ArrayList> {
   const identitySig = await privateKey.sign(
     getSignaturePayload(staticPublicKey, binding?.variant === 'identity' ? binding : undefined)
@@ -75,7 +75,7 @@ export async function decodeHandshakePayload (
   payloadBytes: Uint8Array | Uint8ArrayList,
   remoteStaticKey?: Uint8Array | Uint8ArrayList,
   remoteIdentityKey?: PublicKey,
-  binding?: Pick<TranscriptBindingInit, 'payloadHash' | 'variant'>
+  binding?: Pick<PayloadBinding, 'payloadHash' | 'variant'>
 ): Promise<NoiseHandshakePayload> {
   try {
     const payload = NoiseHandshakePayload.decode(payloadBytes)
@@ -120,7 +120,7 @@ export async function decodeHandshakePayload (
 async function verifyTranscriptBinding (
   payload: NoiseHandshakePayload,
   publicKey: PublicKey,
-  binding: Pick<TranscriptBindingInit, 'payloadHash' | 'variant'>
+  binding: Pick<PayloadBinding, 'payloadHash' | 'variant'>
 ): Promise<void> {
   const protocols = payload.extensions?.securityProtocols ?? []
 
@@ -153,7 +153,7 @@ async function verifyTranscriptBinding (
 
 export function getSignaturePayload (
   publicKey: Uint8Array | Uint8ArrayList,
-  binding?: Pick<TranscriptBindingInit, 'payloadHash' | 'protocols'>
+  binding?: Pick<PayloadBinding, 'payloadHash' | 'protocols'>
 ): Uint8Array | Uint8ArrayList {
   const prefix = uint8ArrayFromString('noise-libp2p-static-key:')
 

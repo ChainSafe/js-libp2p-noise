@@ -70,6 +70,7 @@ export class DowngradeDetectedError extends Error {
 
   constructor (message: string) {
     super(message)
+    this.name = 'DowngradeDetectedError'
     this.code = DowngradeDetectedError.code
   }
 
@@ -233,7 +234,9 @@ export function toTranscriptBindingConfig (
   return {
     mode: init.mode ?? 'enforce',
     variant: init.variant ?? 'extension',
-    protocols: init.securityProtocols,
+    // Copied, since this list is what gets signed and what the check compares
+    // against; a caller mutating its own array later must change neither.
+    protocols: [...init.securityProtocols],
     actualProtocol,
     onDetected
   }

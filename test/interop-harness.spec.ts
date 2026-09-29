@@ -95,3 +95,19 @@ describe('interop harness greeting reader', () => {
     expect(await io.readGreeting(chunked)).to.equal('hello from JS')
   })
 })
+
+describe('interop harness negative control', () => {
+  let io: { createNoiseHFS(privateKey: unknown, peerId: unknown, mode: string, simulateDowngrade: boolean): unknown }
+
+  before(async () => {
+    io = await import(new URL('../../scripts/interop-io.mjs', import.meta.url).href)
+  })
+
+  it('refuses a simulated downgrade with the binding off, which would test nothing', () => {
+    expect(() => io.createNoiseHFS(undefined, undefined, 'off', true)).to.throw(/tests nothing/)
+  })
+
+  it('still builds an unbound encrypter when nothing is simulated', () => {
+    expect(() => io.createNoiseHFS(undefined, undefined, 'off', false)).to.not.throw()
+  })
+})

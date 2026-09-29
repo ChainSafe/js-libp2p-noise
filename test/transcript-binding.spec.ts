@@ -112,6 +112,16 @@ describe('transcript binding', () => {
   })
 
   describe('configuration', () => {
+    it('keeps its own copy of the protocol list', () => {
+      // The list is what gets signed and what the check compares against, so
+      // a caller mutating its array later must not change either.
+      const protocols = [HFS, CLASSICAL]
+      const config = toTranscriptBindingConfig({ securityProtocols: protocols }, CLASSICAL)
+      protocols.reverse()
+
+      expect(config?.protocols).to.deep.equal([HFS, CLASSICAL])
+    })
+
     it('rejects a protocol list that omits the encrypter\'s own protocol', () => {
       expect(() => toTranscriptBindingConfig({ securityProtocols: [HFS] }, CLASSICAL))
         .to.throw(/must include this encrypter's own protocol/)
@@ -427,6 +437,13 @@ describe('transcript binding', () => {
 
       expect(error?.message).to.match(/downgrade/)
       expect(DowngradeDetectedError.code).to.equal('ERR_SECURITY_PROTOCOL_DOWNGRADE')
+    })
+
+    it('names itself, so it reads as more than a generic Error in logs', () => {
+      const error = new DowngradeDetectedError('test')
+
+      expect(error.name).to.equal('DowngradeDetectedError')
+      expect(error.code).to.equal('ERR_SECURITY_PROTOCOL_DOWNGRADE')
     })
   })
 })
