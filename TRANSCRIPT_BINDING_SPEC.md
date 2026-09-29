@@ -409,15 +409,16 @@ allocation could collide with them.
 | A malformed binding aborts in every mode | Met in both, with the same limits and error text |
 | A live TypeScript-to-Python handshake with the flag on | Met, 25 September 2026, through the interop harnesses |
 | The 48-run interop matrix re-run | Met, off and `extension`, 48 of 48 each; `identity` 12 of 12 over TS and Python |
-| A cross-language strip through real multistream-select on `/noise` | **Not met.** The interop harnesses start the handshake directly on TCP, without multistream-select, so no cross-language run has exercised the placement that detects a downgrade. `experiments/downgrade-demo` does, in TypeScript only |
+| A cross-language strip through real multistream-select on `/noise` | Met, 29 September 2026: `experiments/downgrade-demo-xlang` in pq-noise-artifacts, real js-libp2p and py-libp2p nodes, both directions. The strip connects silently with the defence off and is refused with it on, the dialer raising the downgrade error after message B. One run, loopback, `extension` only |
 | A handshake-level vector pinning the signed `h` | **Not met.** The vectors fix `payload_hash`, so an off-by-one-token choice of `h` would pass them |
 
 The wire-format agreement is the stronger of the interop facts, since it pins
 the bytes rather than one successful connection. The flag-on matrix shows the
 binding is wire compatible and that the check fires, through a control in
-which both peers claim to prefer a protocol neither runs. It does not show a
-real downgrade being caught across languages; that is the multistream-select
-gate above.
+which both peers claim to prefer a protocol neither runs. The cross-language
+experiment is what shows a real downgrade being caught, and it is narrower: one
+loopback run, two languages, the `extension` variant and the strip attacker
+only.
 
 ## Conformance
 
