@@ -12,7 +12,7 @@ import {
   toTranscriptBindingConfig,
   transcriptSignaturePayload
 } from '../src/transcript-binding.js'
-import { createHandshakePayload, decodeHandshakePayload } from '../src/utils.js'
+import { createHandshakePayload, decodeHandshakePayload, getSignaturePayload } from '../src/utils.js'
 import { createPeerIdsFromFixtures } from './fixtures/peer.js'
 import type { TranscriptBindingInit } from '../src/noise.js'
 import type { PeerId, PrivateKey, Upgrader } from '@libp2p/interface'
@@ -76,6 +76,24 @@ describe('transcript binding', () => {
 
     it('refuses an implausible number of protocols', () => {
       expect(() => canonicalProtocols(new Array(33).fill('/noise'))).to.throw(/too many security protocols/)
+    })
+
+    it('matches a hand-computed encoding', () => {
+      // 0002 'a' 'b' 0001 'c', written out rather than derived from the code
+      // under test, so the vector asserts the format and not just itself.
+      expect(canonicalProtocols(['ab', 'c'])).to.deep.equal(Uint8Array.from([0x00, 0x02, 0x61, 0x62, 0x00, 0x01, 0x63]))
+    })
+
+    it('refuses a list whose encoding exceeds the cap', () => {
+      // 32 identifiers of 0xffff bytes would be about 2 MiB, far past the
+      // Noise message the list travels in, so the total is capped as well.
+      const perEntry = 2048
+      expect(() => canonicalProtocols(['x'.repeat(perEntry), 'y'.repeat(perEntry)])).to.throw(/encoded security protocol list/)
+    })
+
+    it('accepts a list exactly at the cap', () => {
+      const body = (4096 - 4) / 2
+      expect(canonicalProtocols(['x'.repeat(body), 'y'.repeat(body)]).byteLength).to.equal(4096)
     })
   })
 
@@ -318,6 +336,75 @@ describe('transcript binding', () => {
         .to.eventually.be.rejected
         .with.property('message')
         .that.matches(/transcript binding signature/)
+    })
+
+    /**
+     * Re-encode a signed payload with some extension fields replaced, as an
+     * on-path attacker would have to, or as a malformed peer might.
+     */
+    async function withExtensions (bytes: Uint8Array, changes: { securityProtocols?: string[], transcriptSig?: Uint8Array, identitySig?: Uint8Array }): Promise<Uint8Array> {
+      const { NoiseHandshakePayload } = await import('../src/proto/payload.js')
+      const decoded = NoiseHandshakePayload.decode(bytes)
+      return NoiseHandshakePayload.encode({
+        ...decoded,
+        identitySig: changes.identitySig ?? decoded.identitySig,
+        extensions: {
+          webtransportCerthashes: decoded.extensions?.webtransportCerthashes ?? [],
+          streamMuxers: decoded.extensions?.streamMuxers ?? [],
+          securityProtocols: changes.securityProtocols ?? decoded.extensions?.securityProtocols ?? [],
+          transcriptSig: changes.transcriptSig ?? decoded.extensions?.transcriptSig ?? new Uint8Array(0)
+        }
+      })
+    }
+
+    const staticKey = Uint8Array.from({ length: 32 }, (_, i) => 255 - i)
+
+    async function signedPayload (variant: 'extension' | 'identity'): Promise<Uint8Array> {
+      const bytes = await createHandshakePayload(localPeer.privateKey, staticKey, undefined, { payloadHash, protocols: [HFS, CLASSICAL], variant })
+      return bytes.subarray()
+    }
+
+    it('rejects a list whose order was changed in flight', async () => {
+      const tampered = await withExtensions(await signedPayload('extension'), { securityProtocols: [CLASSICAL, HFS] })
+
+      await expect(decodeHandshakePayload(tampered, staticKey, localPeer.privateKey.publicKey, { payloadHash, variant: 'extension' }))
+        .to.eventually.be.rejected.with.property('message').that.matches(/transcript binding signature/)
+    })
+
+    it('rejects a garbage transcript signature', async () => {
+      const tampered = await withExtensions(await signedPayload('extension'), { transcriptSig: new Uint8Array(64) })
+
+      await expect(decodeHandshakePayload(tampered, staticKey, localPeer.privateKey.publicKey, { payloadHash, variant: 'extension' }))
+        .to.eventually.be.rejected.with.property('message').that.matches(/transcript binding signature/)
+    })
+
+    // An older peer sends neither field. One without the other is malformed
+    // rather than old, and both travel under the handshake AEAD, so an
+    // on-path attacker cannot produce it either. It is refused, and warn mode
+    // cannot soften it, because decoding happens before any mode is applied.
+    it('rejects a list sent without its signature', async () => {
+      const partial = await withExtensions(await signedPayload('extension'), { transcriptSig: new Uint8Array(0) })
+
+      await expect(decodeHandshakePayload(partial, staticKey, localPeer.privateKey.publicKey, { payloadHash, variant: 'extension' }))
+        .to.eventually.be.rejected.with.property('message').that.matches(/partial transcript binding/)
+    })
+
+    it('rejects a signature sent without its list', async () => {
+      const partial = await withExtensions(await signedPayload('extension'), { securityProtocols: [] })
+
+      await expect(decodeHandshakePayload(partial, staticKey, localPeer.privateKey.publicKey, { payloadHash, variant: 'extension' }))
+        .to.eventually.be.rejected.with.property('message').that.matches(/partial transcript binding/)
+    })
+
+    it('rejects a signed empty list under the identity variant', async () => {
+      // No honest config produces an empty list, since it must name the
+      // encrypter's own protocol. Accepting one would let the peer skip the
+      // downgrade check under the variant that is meant to fail closed.
+      const identitySig = await localPeer.privateKey.sign(getSignaturePayload(staticKey, { payloadHash, protocols: [] }).subarray())
+      const empty = await withExtensions(await signedPayload('identity'), { securityProtocols: [], identitySig })
+
+      await expect(decodeHandshakePayload(empty, staticKey, localPeer.privateKey.publicKey, { payloadHash, variant: 'identity' }))
+        .to.eventually.be.rejected.with.property('message').that.matches(/identity binding lists nothing/)
     })
 
     it('binds the list and the transcript together, not separately', () => {

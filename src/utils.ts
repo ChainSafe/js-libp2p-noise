@@ -7,7 +7,7 @@ import { fromString as uint8ArrayFromString } from 'uint8arrays/from-string'
 import { CHACHA_TAG_LENGTH, NOISE_MSG_MAX_LENGTH_BYTES, NOISE_MSG_MAX_LENGTH_BYTES_WITHOUT_TAG } from './constants.ts'
 import { uint16BEEncode, uint16BEDecode } from './encoder.ts'
 import { NoiseHandshakePayload } from './proto/payload.js'
-import { canonicalProtocols, createTranscriptBinding, hasTranscriptBinding, transcriptSignaturePayload } from './transcript-binding.js'
+import { canonicalProtocols, createTranscriptBinding, hasTranscriptBinding, isPartialBinding, transcriptSignaturePayload } from './transcript-binding.js'
 import type { MetricsRegistry } from './metrics.ts'
 import type { NoiseExtensions } from './proto/payload.js'
 import type { TranscriptBindingVariant } from './transcript-binding.js'
@@ -102,20 +102,52 @@ export async function decodeHandshakePayload (
       throw new Error('Invalid payload signature')
     }
 
-    if (binding?.variant === 'extension' && hasTranscriptBinding(payload.extensions, 'extension')) {
-      const transcriptPayload = transcriptSignaturePayload(
-        binding.payloadHash,
-        payload.extensions?.securityProtocols ?? []
-      )
-
-      if (!(await publicKey.verify(transcriptPayload, payload.extensions?.transcriptSig ?? new Uint8Array(0)))) {
-        throw new Error('Invalid transcript binding signature')
-      }
+    if (binding != null) {
+      await verifyTranscriptBinding(payload, publicKey, binding)
     }
 
     return payload
   } catch (e) {
     throw new UnexpectedPeerError((e as Error).message)
+  }
+}
+
+/**
+ * The binding checks that follow a verified identity_sig. Each throws, and
+ * each runs before any mode is consulted: warn mode softens only the
+ * negotiation mismatch, never a malformed or unverifiable binding.
+ */
+async function verifyTranscriptBinding (
+  payload: NoiseHandshakePayload,
+  publicKey: PublicKey,
+  binding: Pick<TranscriptBindingInit, 'payloadHash' | 'variant'>
+): Promise<void> {
+  const protocols = payload.extensions?.securityProtocols ?? []
+
+  if (binding.variant === 'identity') {
+    // identity_sig has just been verified over the list as received. No
+    // honest config yields an empty list, since it must name the encrypter's
+    // own protocol, and accepting one would let the peer skip the downgrade
+    // check under the variant that is meant to fail closed.
+    if (protocols.length === 0) {
+      throw new Error('Invalid transcript binding: identity binding lists nothing')
+    }
+    return
+  }
+
+  // An older peer sends neither field. One without the other is malformed
+  // rather than old, and both travel under the handshake AEAD.
+  if (isPartialBinding(payload.extensions)) {
+    throw new Error('Invalid transcript binding: partial transcript binding')
+  }
+
+  if (!hasTranscriptBinding(payload.extensions, 'extension')) {
+    return
+  }
+
+  const transcriptPayload = transcriptSignaturePayload(binding.payloadHash, protocols)
+  if (!(await publicKey.verify(transcriptPayload, payload.extensions?.transcriptSig ?? new Uint8Array(0)))) {
+    throw new Error('Invalid transcript binding signature')
   }
 }
 

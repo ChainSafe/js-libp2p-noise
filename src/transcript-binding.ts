@@ -35,12 +35,23 @@ const MAX_PROTOCOL_LENGTH = 0xffff
 const MAX_PROTOCOLS = 32
 
 /**
+ * Upper bound on the canonical encoding as a whole. The two limits above allow
+ * about 2 MiB, far past the 65535-byte Noise message the list has to travel
+ * in, so without this an oversized config would surface as a framing error
+ * mid-handshake rather than a clear error.
+ */
+export const MAX_ENCODED_PROTOCOLS_LENGTH = 4096
+
+/**
  * How strictly a peer treats the binding. `off` neither sends the field nor
  * checks it, `warn` sends it and logs a mismatch, `enforce` sends it and
  * aborts the handshake on a mismatch.
  *
- * A peer that does not send the field at all is never treated as an attack in
- * any mode, because that is indistinguishable from an older implementation.
+ * A peer that sends neither field is an older implementation and is never
+ * treated as an attack in any mode. `warn` softens only the negotiation
+ * mismatch: a binding that is present but malformed or unverifiable (a bad
+ * signature, one field without the other, an over-long list) aborts the
+ * handshake in every mode.
  */
 export type TranscriptBindingMode = 'off' | 'warn' | 'enforce'
 
@@ -90,6 +101,10 @@ export function canonicalProtocols (protocols: string[]): Uint8Array {
 
     parts.push(uint16BEEncode(bytes.byteLength), bytes)
     length += 2 + bytes.byteLength
+  }
+
+  if (length > MAX_ENCODED_PROTOCOLS_LENGTH) {
+    throw new Error(`encoded security protocol list is too long: ${length} > ${MAX_ENCODED_PROTOCOLS_LENGTH} bytes`)
   }
 
   return uint8ArrayConcat(parts, length)
@@ -142,6 +157,21 @@ export function hasTranscriptBinding (extensions: NoiseExtensions | undefined, v
   }
 
   return variant === 'identity' || extensions.transcriptSig.byteLength > 0
+}
+
+/**
+ * Whether an `extension`-variant binding is half present. An older peer sends
+ * neither field; one without the other is malformed rather than old, and
+ * since both travel under the handshake AEAD an on-path attacker cannot
+ * produce it either, so the caller rejects it instead of treating it as "no
+ * binding".
+ */
+export function isPartialBinding (extensions: NoiseExtensions | undefined): boolean {
+  if (extensions == null) {
+    return false
+  }
+
+  return (extensions.securityProtocols.length > 0) !== (extensions.transcriptSig.byteLength > 0)
 }
 
 /**
