@@ -1,14 +1,32 @@
 import crypto from 'node:crypto'
-import { newInstance, ChaCha20Poly1305 } from '@chainsafe/as-chacha20poly1305'
-import { digest } from '@chainsafe/as-sha256'
 import { Uint8ArrayList } from 'uint8arraylist'
 import { isElectronMain } from 'wherearewe'
 import { pureJsCrypto } from './js.js'
 import type { ICryptoInterface } from '../crypto.js'
 import type { KeyPair } from '../types.js'
 
-const ctx = newInstance()
-const asImpl = new ChaCha20Poly1305(ctx)
+// The AssemblyScript implementations compile WebAssembly when they are imported,
+// which throws where WebAssembly is unavailable (e.g. V8 running with --jitless),
+// so only load them when it exists and fall back to node:crypto otherwise
+const as = typeof WebAssembly === 'undefined'
+  ? undefined
+  : await (async () => {
+    const [{ newInstance, ChaCha20Poly1305 }, { digest }] = await Promise.all([
+      import('@chainsafe/as-chacha20poly1305'),
+      import('@chainsafe/as-sha256')
+    ])
+
+    return { chacha: new ChaCha20Poly1305(newInstance()), digest }
+  })()
+
+function getAs (): NonNullable<typeof as> {
+  if (as == null) {
+    throw new Error('WebAssembly is not available in this environment')
+  }
+
+  return as
+}
+
 const CHACHA_POLY1305 = 'chacha20-poly1305'
 const PKCS8_PREFIX = Buffer.from([0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x04, 0x22, 0x04, 0x20])
 const X25519_PREFIX = Buffer.from([0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00])
@@ -109,13 +127,13 @@ export const nodeCrypto: Pick<ICryptoInterface, 'hashSHA256' | 'chaCha20Poly1305
 
 export const asCrypto: Pick<ICryptoInterface, 'hashSHA256' | 'chaCha20Poly1305Encrypt' | 'chaCha20Poly1305Decrypt'> = {
   hashSHA256 (data) {
-    return digest(data.subarray())
+    return getAs().digest(data.subarray())
   },
   chaCha20Poly1305Encrypt (plaintext, nonce, ad, k) {
-    return asImpl.seal(k, nonce, plaintext.subarray(), ad)
+    return getAs().chacha.seal(k, nonce, plaintext.subarray(), ad)
   },
   chaCha20Poly1305Decrypt (ciphertext, nonce, ad, k, dst) {
-    const plaintext = asImpl.open(k, nonce, ciphertext.subarray(), ad, dst)
+    const plaintext = getAs().chacha.open(k, nonce, ciphertext.subarray(), ad, dst)
     if (!plaintext) {
       throw new Error('Invalid chacha20poly1305 decryption')
     }
@@ -132,13 +150,13 @@ export const defaultCrypto: ICryptoInterface = {
     return nodeCrypto.hashSHA256(data)
   },
   chaCha20Poly1305Encrypt (plaintext, nonce, ad, k) {
-    if (plaintext.byteLength < 1200) {
+    if (as != null && plaintext.byteLength < 1200) {
       return asCrypto.chaCha20Poly1305Encrypt(plaintext, nonce, ad, k)
     }
     return nodeCrypto.chaCha20Poly1305Encrypt(plaintext, nonce, ad, k)
   },
   chaCha20Poly1305Decrypt (ciphertext, nonce, ad, k, dst) {
-    if (ciphertext.byteLength < 1200) {
+    if (as != null && ciphertext.byteLength < 1200) {
       return asCrypto.chaCha20Poly1305Decrypt(ciphertext, nonce, ad, k, dst)
     }
     return nodeCrypto.chaCha20Poly1305Decrypt(ciphertext, nonce, ad, k, dst)
@@ -217,6 +235,7 @@ export const defaultCrypto: ICryptoInterface = {
 
 // no chacha20-poly1305 in electron https://github.com/electron/electron/issues/24024
 if (isElectronMain) {
-  defaultCrypto.chaCha20Poly1305Encrypt = asCrypto.chaCha20Poly1305Encrypt
-  defaultCrypto.chaCha20Poly1305Decrypt = asCrypto.chaCha20Poly1305Decrypt
+  const fallback = as != null ? asCrypto : pureJsCrypto
+  defaultCrypto.chaCha20Poly1305Encrypt = fallback.chaCha20Poly1305Encrypt
+  defaultCrypto.chaCha20Poly1305Decrypt = fallback.chaCha20Poly1305Decrypt
 }
