@@ -17,11 +17,11 @@ export interface ICryptoInterface {
 
 export function wrapCrypto (crypto: ICryptoInterface): ICrypto {
   return {
-    generateKeypair: crypto.generateX25519KeyPair,
+    generateKeypair: () => crypto.generateX25519KeyPair(),
     dh: (keypair, publicKey) => crypto.generateX25519SharedKey(keypair.privateKey, publicKey).subarray(0, 32),
-    encrypt: crypto.chaCha20Poly1305Encrypt,
-    decrypt: crypto.chaCha20Poly1305Decrypt,
-    hash: crypto.hashSHA256,
-    hkdf: crypto.getHKDF
+    encrypt: (plaintext, nonce, ad, k) => crypto.chaCha20Poly1305Encrypt(plaintext, nonce, ad, k),
+    decrypt: (ciphertext, nonce, ad, k, dst) => crypto.chaCha20Poly1305Decrypt(ciphertext, nonce, ad, k, dst),
+    hash: (data) => crypto.hashSHA256(data),
+    hkdf: (ck, ikm) => crypto.getHKDF(ck, ikm)
   }
 }
