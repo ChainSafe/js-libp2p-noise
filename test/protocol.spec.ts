@@ -110,3 +110,65 @@ describe('XXHandshakeState', () => {
     }
   })
 })
+
+describe('wrapCrypto', () => {
+  it('preserves this binding for stateful ICryptoInterface implementations', () => {
+    class StatefulCrypto {
+      private readonly tag = 42
+
+      hashSHA256 (data: Uint8Array): Uint8Array {
+        if (this.tag !== 42) {
+          throw new Error('lost this binding')
+        }
+        return data
+      }
+
+      getHKDF (): [Uint8Array, Uint8Array, Uint8Array] {
+        if (this.tag !== 42) {
+          throw new Error('lost this binding')
+        }
+        return [new Uint8Array(32), new Uint8Array(32), new Uint8Array(32)]
+      }
+
+      generateX25519KeyPair (): { publicKey: Uint8Array, privateKey: Uint8Array } {
+        if (this.tag !== 42) {
+          throw new Error('lost this binding')
+        }
+        return { publicKey: new Uint8Array(32), privateKey: new Uint8Array(32) }
+      }
+
+      generateX25519KeyPairFromSeed (): { publicKey: Uint8Array, privateKey: Uint8Array } {
+        return this.generateX25519KeyPair()
+      }
+
+      generateX25519SharedKey (): Uint8Array {
+        if (this.tag !== 42) {
+          throw new Error('lost this binding')
+        }
+        return new Uint8Array(32)
+      }
+
+      chaCha20Poly1305Encrypt (plaintext: Uint8Array): Uint8Array {
+        if (this.tag !== 42) {
+          throw new Error('lost this binding')
+        }
+        return plaintext
+      }
+
+      chaCha20Poly1305Decrypt (ciphertext: Uint8Array): Uint8Array {
+        if (this.tag !== 42) {
+          throw new Error('lost this binding')
+        }
+        return ciphertext
+      }
+    }
+
+    const wrapped = wrapCrypto(new StatefulCrypto())
+    const kp = wrapped.generateKeypair()
+    expect(kp.publicKey.length).to.equal(32)
+    expect(wrapped.hash(new Uint8Array([1]))).to.deep.equal(new Uint8Array([1]))
+    expect(wrapped.hkdf(new Uint8Array(32), new Uint8Array(32)).length).to.equal(3)
+    expect(wrapped.encrypt(new Uint8Array([2]), new Uint8Array(12), new Uint8Array(), new Uint8Array(32))).to.deep.equal(new Uint8Array([2]))
+    expect(wrapped.decrypt(new Uint8Array([3]), new Uint8Array(12), new Uint8Array(), new Uint8Array(32))).to.deep.equal(new Uint8Array([3]))
+  })
+})
