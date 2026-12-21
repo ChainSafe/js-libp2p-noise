@@ -5,18 +5,23 @@ import { pureJsCrypto } from './js.js'
 import type { ICryptoInterface } from '../crypto.js'
 import type { KeyPair } from '../types.js'
 
-// The AssemblyScript implementations compile WebAssembly when they are imported,
-// which throws where WebAssembly is unavailable (e.g. V8 running with --jitless),
-// so only load them when it exists and fall back to node:crypto otherwise
+// The AssemblyScript implementations compile and instantiate WebAssembly on load,
+// which throws where WebAssembly is unavailable or disallowed (e.g. V8 running
+// with --jitless, strict CSP without wasm-unsafe-eval, or restricted sandboxes),
+// so only load them when WebAssembly works and fall back to node:crypto otherwise
 const as = typeof WebAssembly === 'undefined'
   ? undefined
   : await (async () => {
-    const [{ newInstance, ChaCha20Poly1305 }, { digest }] = await Promise.all([
-      import('@chainsafe/as-chacha20poly1305'),
-      import('@chainsafe/as-sha256')
-    ])
+    try {
+      const [{ newInstance, ChaCha20Poly1305 }, { digest }] = await Promise.all([
+        import('@chainsafe/as-chacha20poly1305'),
+        import('@chainsafe/as-sha256')
+      ])
 
-    return { chacha: new ChaCha20Poly1305(newInstance()), digest }
+      return { chacha: new ChaCha20Poly1305(newInstance()), digest }
+    } catch {
+      return undefined
+    }
   })()
 
 function getAs (): NonNullable<typeof as> {
